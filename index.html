@@ -109,7 +109,18 @@ small{color:#aab8ca}
 <script>
 const SUPABASE_URL = "https://vjmsvgpubpdnuqudvvjy.supabase.co";
 const SUPABASE_KEY = "sb_publishable_pZ06Q-Ru7wglPusGqutTpQ_8GW2BcXC";
-const db = window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+
+const db = window.supabase.createClient(
+ SUPABASE_URL,
+ SUPABASE_KEY,
+ {
+  auth:{
+   persistSession:true,
+   autoRefreshToken:true,
+   detectSessionInUrl:true
+  }
+ }
+);
 
 let currentProfile=null;
 let scanner=null;
@@ -117,7 +128,9 @@ let busy=false;
 let branchMap={};
 let profileMap={};
 
-function el(id){return document.getElementById(id)}
+function el(id){
+ return document.getElementById(id);
+}
 
 function msg(text){
  el("scanMessage").textContent=text;
@@ -127,8 +140,12 @@ function dateTR(value){
  if(!value)return "Henüz gerçekleşmedi";
  return new Intl.DateTimeFormat("tr-TR",{
   timeZone:"Europe/Istanbul",
-  day:"2-digit",month:"2-digit",year:"numeric",
-  hour:"2-digit",minute:"2-digit",second:"2-digit"
+  day:"2-digit",
+  month:"2-digit",
+  year:"numeric",
+  hour:"2-digit",
+  minute:"2-digit",
+  second:"2-digit"
  }).format(new Date(value));
 }
 
@@ -142,15 +159,112 @@ function statusTR(status){
 }
 
 function roleTR(role){
- const names={admin:"Yönetici",driver:"Şoför",branch:"Şube personeli"};
+ const names={
+  admin:"Yönetici",
+  driver:"Şoför",
+  branch:"Şube personeli"
+ };
  return names[role]||role;
 }
 
+/* Kullanıcı panelini aç */
+async function openDashboard(user){
+
+ const {data:profile,error:pe}=await db.from("profiles")
+  .select("id,username,full_name,role,branch_id")
+  .eq("id",user.id)
+  .single();
+
+ if(pe)throw pe;
+ if(!profile)throw new Error("Kullanıcı profili bulunamadı.");
+
+ currentProfile=profile;
+
+ const {data:branches,error:be}=await db.from("branches")
+  .select("id,name")
+  .order("id");
+
+ if(be)throw be;
+
+ branchMap={};
+ (branches||[]).forEach(b=>{
+  branchMap[b.id]=b.name;
+ });
+
+ profileMap={};
+
+ el("userName").textContent=
+  profile.full_name||profile.username||"";
+
+ el("userRole").textContent=roleTR(profile.role);
+
+ el("userBranch").textContent=
+  profile.branch_id!==null
+   ?(branchMap[profile.branch_id]||"Şube")
+   :"Şoför / Yönetim";
+
+ el("login").classList.add("hidden");
+ el("dashboard").classList.remove("hidden");
+
+ /* Önce bütün panelleri gizle */
+ el("createSection").classList.add("hidden");
+ el("driverSection").classList.add("hidden");
+ el("scanSection").classList.add("hidden");
+
+ if(profile.role==="branch"){
+  el("createSection").classList.remove("hidden");
+  el("scanSection").classList.remove("hidden");
+
+  el("scanTitle").textContent="Şubeye Gelen Sevkiyat";
+  el("scanDescription").textContent=
+   "Şoförün telefonundaki QR kodu okutun. Bu işlem teslim almayı onaylar.";
+
+  await loadBranches();
+ }
+
+ if(profile.role==="driver"){
+  el("driverSection").classList.remove("hidden");
+  el("scanSection").classList.remove("hidden");
+
+  el("scanTitle").textContent="Şoförden QR Teslim Alma";
+  el("scanDescription").textContent=
+   "Şubeden paketi teslim alırken şubenin oluşturduğu QR kodu okutun.";
+ }
+
+ if(profile.role==="admin"){
+  const {data:profiles,error}=await db.from("profiles")
+   .select("id,full_name,username");
+
+  if(error)throw error;
+
+  (profiles||[]).forEach(p=>{
+   profileMap[p.id]=p.full_name||p.username||p.id;
+  });
+ }
+
+ await loadShipments();
+}
+
+/* Sayfa açıldığında kayıtlı oturumu kontrol et */
+async function restoreSession(){
+
+ const {data,error}=await db.auth.getSession();
+
+ if(error)throw error;
+
+ if(data.session){
+  await openDashboard(data.session.user);
+ }
+}
+
+/* Kullanıcı girişi */
 async function login(){
+
  const username=el("username").value.trim().toLowerCase();
  const password=el("password").value;
  const message=el("message");
  const btn=el("loginBtn");
+
  message.textContent="";
 
  if(!username||!password){
@@ -162,91 +276,53 @@ async function login(){
  btn.textContent="Kontrol ediliyor...";
 
  try{
+
   const {data,error}=await db.auth.signInWithPassword({
-   email:username+"@sevkiyat.test",password
+   email:username+"@sevkiyat.test",
+   password
   });
+
   if(error)throw error;
 
-  const {data:profile,error:pe}=await db.from("profiles")
-   .select("id,username,full_name,role,branch_id")
-   .eq("id",data.user.id).single();
-  if(pe)throw pe;
-
-  currentProfile=profile;
-
-  const {data:branches,error:be}=await db.from("branches")
-   .select("id,name").order("id");
-  if(be)throw be;
-
-  branchMap={};
-  branches.forEach(b=>branchMap[b.id]=b.name);
-
-  let branchName="Şoför / Yönetim";
-  if(profile.branch_id!==null){
-   branchName=branchMap[profile.branch_id]||"Şube";
-  }
-
-  el("userName").textContent=profile.full_name||profile.username||username;
-  el("userRole").textContent=roleTR(profile.role);
-  el("userBranch").textContent=branchName;
-
-  el("login").classList.add("hidden");
-  el("dashboard").classList.remove("hidden");
-
-  if(profile.role==="branch"){
-   el("createSection").classList.remove("hidden");
-   el("scanSection").classList.remove("hidden");
-   el("scanTitle").textContent="Şubeye Gelen Sevkiyat";
-   el("scanDescription").textContent="Şoförün telefonundaki QR kodu okutun. Bu işlem teslim almayı onaylar.";
-   await loadBranches();
-  }
-
-  if(profile.role==="driver"){
-   el("driverSection").classList.remove("hidden");
-   el("scanSection").classList.remove("hidden");
-   el("scanTitle").textContent="Şoförden QR Teslim Alma";
-   el("scanDescription").textContent="Şubeden paketi teslim alırken şubenin oluşturduğu QR kodu okutun.";
-  }
-
-  if(profile.role==="admin"){
-   el("scanSection").classList.add("hidden");
-  }
-
-  if(profile.role==="admin"){
-   const {data:profiles}=await db.from("profiles")
-    .select("id,full_name,username");
-   profileMap={};
-   (profiles||[]).forEach(p=>{
-    profileMap[p.id]=p.full_name||p.username||p.id;
-   });
-  }
-
-  await loadShipments();
+  await openDashboard(data.user);
 
  }catch(e){
+
   await db.auth.signOut();
   currentProfile=null;
+
+  el("dashboard").classList.add("hidden");
+  el("login").classList.remove("hidden");
+
   message.textContent="Giriş başarısız: "+e.message;
+
  }finally{
+
   btn.disabled=false;
   btn.textContent="Giriş Yap";
  }
 }
 
 async function loadBranches(){
+
  const select=el("toBranch");
  select.innerHTML="";
+
  Object.keys(branchMap).forEach(id=>{
+
   if(Number(id)!==currentProfile.branch_id){
+
    const option=document.createElement("option");
    option.value=id;
    option.textContent=branchMap[id];
+
    select.appendChild(option);
   }
  });
 }
 
 async function createShipment(){
+
  const toBranch=Number(el("toBranch").value);
  const product=el("productName").value.trim();
  const quantity=Number(el("quantity").value);
@@ -263,6 +339,7 @@ async function createShipment(){
  const code="SVK-"+Date.now().toString(36).toUpperCase()+"-"+Math.random().toString(36).slice(2,7).toUpperCase();
 
  try{
+
   const {data:userData,error:userError}=await db.auth.getUser();
   if(userError)throw userError;
 
@@ -281,41 +358,63 @@ async function createShipment(){
    product_name:product,
    quantity:quantity
   });
+
   if(itemError)throw itemError;
 
   el("createdResult").classList.remove("hidden");
   el("createdCode").textContent="Takip kodu: "+code;
   el("qrcode").innerHTML="";
-  new QRCode(el("qrcode"),{text:code,width:220,height:220});
+
+  new QRCode(el("qrcode"),{
+   text:code,
+   width:220,
+   height:220
+  });
 
   el("productName").value="";
   el("quantity").value="";
+
   await loadShipments();
+
   alert("Sevkiyat oluşturuldu.");
 
  }catch(e){
+
   alert("Sevkiyat oluşturulamadı: "+e.message);
+
  }finally{
+
   btn.disabled=false;
   btn.textContent="Sevkiyat Oluştur ve QR Üret";
  }
 }
 
 async function confirmCode(code){
+
  if(busy)return;
+
  code=code.trim().toUpperCase();
- if(!code){msg("QR kod bulunamadı.");return;}
+
+ if(!code){
+  msg("QR kod bulunamadı.");
+  return;
+ }
 
  busy=true;
  msg("İşlem yapılıyor...");
 
  try{
+
   let result;
 
   if(currentProfile.role==="driver"){
-   result=await db.rpc("driver_confirm_shipment",{p_code:code});
+   result=await db.rpc("driver_confirm_shipment",{
+    p_code:code
+   });
   }else if(currentProfile.role==="branch"){
-   result=await db.rpc("branch_confirm_shipment",{p_code:code});
+   result=await db.rpc("branch_confirm_shipment",{
+    p_code:code
+   });
   }else{
    throw new Error("Bu kullanıcı QR teslim onayı yapamaz.");
   }
@@ -329,11 +428,15 @@ async function confirmCode(code){
   }
 
   el("manualCode").value="";
+
   await loadShipments();
 
  }catch(e){
+
   msg("İşlem başarısız: "+e.message);
+
  }finally{
+
   busy=false;
  }
 }
@@ -343,6 +446,7 @@ async function confirmManual(){
 }
 
 async function startScanner(){
+
  if(!currentProfile||!["driver","branch"].includes(currentProfile.role)){
   msg("Bu kullanıcı QR okutamaz.");
   return;
@@ -352,26 +456,39 @@ async function startScanner(){
  el("reader").innerHTML="";
 
  try{
+
   scanner=new Html5Qrcode("reader");
+
   await scanner.start(
    {facingMode:"environment"},
    {fps:10,qrbox:{width:230,height:230}},
+
    async decodedText=>{
+
     if(scanner){
      const active=scanner;
      scanner=null;
-     try{await active.stop();}catch(e){}
+     try{
+      await active.stop();
+     }catch(e){}
     }
+
     await confirmCode(decodedText);
    },
+
    ()=>{}
   );
+
  }catch(e){
+
   msg("Kamera açılamadı. Kamera izni verin veya kodu elle girin. "+e);
  }
 }
 
 async function loadShipments(){
+
+ if(!currentProfile)return;
+
  const list=el("shipmentList");
  list.textContent="Yükleniyor...";
 
@@ -380,38 +497,54 @@ async function loadShipments(){
  }
 
  const {data:shipments,error}=await db.from("shipments")
-  .select("*").order("created_at",{ascending:false}).limit(100);
+  .select("*")
+  .order("created_at",{ascending:false})
+  .limit(100);
 
  if(error){
+
   list.textContent="Liste alınamadı: "+error.message;
-  if(currentProfile.role==="driver")el("driverList").textContent="Liste alınamadı: "+error.message;
+
+  if(currentProfile.role==="driver"){
+   el("driverList").textContent="Liste alınamadı: "+error.message;
+  }
+
   return;
  }
 
  list.innerHTML="";
+
  if(!shipments||shipments.length===0){
+
   list.textContent="Henüz görüntülenebilen sevkiyat bulunmuyor.";
-  if(currentProfile.role==="driver")el("driverList").textContent="Henüz teslim aldığınız paket yok.";
+
+  if(currentProfile.role==="driver"){
+   el("driverList").textContent="Henüz teslim aldığınız paket yok.";
+  }
+
   return;
  }
 
  const driverShipments=[];
 
  for(const s of shipments){
+
   const [itemResult,eventResult]=await Promise.all([
+
    db.from("shipment_items")
     .select("product_name,quantity")
     .eq("shipment_id",s.id),
+
    db.from("shipment_events")
     .select("event_type,actor_id,created_at")
     .eq("shipment_id",s.id)
     .order("created_at",{ascending:true})
+
   ]);
 
   const items=itemResult.data||[];
   const events=eventResult.data||[];
 
-  const createdEvent=events.find(e=>e.event_type==="shipment_created");
   const driverEvent=events.find(e=>e.event_type==="driver_received");
   const branchEvent=events.find(e=>e.event_type==="branch_received");
 
@@ -439,42 +572,64 @@ async function loadShipments(){
   box.appendChild(created);
 
   items.forEach(item=>{
+
    const p=document.createElement("p");
    p.textContent="Ürün: "+item.product_name+" — "+item.quantity+" adet";
    box.appendChild(p);
+
   });
 
   if(driverEvent){
+
    const p=document.createElement("p");
    p.textContent="Şoför teslim aldı: "+dateTR(driverEvent.created_at);
    box.appendChild(p);
+
   }
 
   if(branchEvent){
+
    const p=document.createElement("p");
    p.textContent="Şubeye teslim edildi: "+dateTR(branchEvent.created_at);
    box.appendChild(p);
+
   }
 
   if(currentProfile.role==="admin"){
+
    events.forEach(ev=>{
+
     const p=document.createElement("div");
     p.className="event";
+
     let eventName={
      shipment_created:"Sevkiyatı oluşturdu",
      driver_received:"Şoför teslim aldı",
      branch_received:"Şube teslim aldı"
     }[ev.event_type]||ev.event_type;
+
     const actor=profileMap[ev.actor_id]||ev.actor_id||"Bilinmiyor";
+
     p.textContent=eventName+" — "+actor+" — "+dateTR(ev.created_at);
+
     box.appendChild(p);
+
    });
   }
 
   list.appendChild(box);
 
   if(currentProfile.role==="driver"&&driverEvent){
-   driverShipments.push({shipment:s,items,driverEvent,branchEvent,fromName,toName});
+
+   driverShipments.push({
+    shipment:s,
+    items,
+    driverEvent,
+    branchEvent,
+    fromName,
+    toName
+   });
+
   }
  }
 
@@ -484,6 +639,7 @@ async function loadShipments(){
 }
 
 function renderDriverShipments(rows){
+
  const list=el("driverList");
  list.innerHTML="";
 
@@ -493,6 +649,7 @@ function renderDriverShipments(rows){
  }
 
  rows.forEach(row=>{
+
   const s=row.shipment;
   const box=document.createElement("div");
   box.className="shipment";
@@ -510,57 +667,101 @@ function renderDriverShipments(rows){
   box.appendChild(date);
 
   row.items.forEach(item=>{
+
    const p=document.createElement("p");
    p.textContent=item.product_name+" — "+item.quantity+" adet";
    box.appendChild(p);
+
   });
 
   if(s.status==="driver_received"){
+
    const btn=document.createElement("button");
    btn.textContent="Alıcı Şubeye Teslim Et - QR Göster";
    btn.onclick=()=>showDriverQr(s.tracking_code);
    box.appendChild(btn);
+
   }else{
+
    const done=document.createElement("p");
    done.className="status";
    done.textContent="Bu paket alıcı şubeye teslim edilmiş.";
    box.appendChild(done);
+
   }
 
   list.appendChild(box);
+
  });
 }
 
 function showDriverQr(code){
+
  el("driverQrPanel").classList.remove("hidden");
  el("driverQrCode").textContent="Takip kodu: "+code;
  el("driverQr").innerHTML="";
- new QRCode(el("driverQr"),{text:code,width:250,height:250});
- el("driverQrPanel").scrollIntoView({behavior:"smooth",block:"center"});
+
+ new QRCode(el("driverQr"),{
+  text:code,
+  width:250,
+  height:250
+ });
+
+ el("driverQrPanel").scrollIntoView({
+  behavior:"smooth",
+  block:"center"
+ });
 }
 
 function closeDriverQr(){
+
  el("driverQrPanel").classList.add("hidden");
  el("driverQr").innerHTML="";
 }
 
+/* Güvenli çıkış */
 async function logout(){
+
  if(scanner){
-  try{await scanner.stop();}catch(e){}
+  try{
+   await scanner.stop();
+  }catch(e){}
   scanner=null;
  }
+
  await db.auth.signOut();
+
  currentProfile=null;
  branchMap={};
  profileMap={};
+
  el("dashboard").classList.add("hidden");
  el("login").classList.remove("hidden");
+
  el("password").value="";
  el("message").textContent="";
  el("scanMessage").textContent="";
  el("reader").innerHTML="";
+
  closeDriverQr();
 }
+
+/* Sayfa ilk açıldığında oturumu geri yükle */
+restoreSession().catch(async e=>{
+
+ console.error("Oturum geri yüklenemedi:",e);
+
+ await db.auth.signOut();
+
+ currentProfile=null;
+
+ el("dashboard").classList.add("hidden");
+ el("login").classList.remove("hidden");
+
+ el("message").textContent=
+  "Oturum açılamadı. Lütfen tekrar giriş yapın.";
+
+});
 </script>
 </body>
 </html>

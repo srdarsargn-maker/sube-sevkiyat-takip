@@ -1,0 +1,125 @@
+
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Şube Sevkiyat Takip</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:white;font-family:Arial,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.card{width:100%;max-width:420px;background:#1c293b;padding:28px;border-radius:18px}
+h1{text-align:center;font-size:25px}
+.sub{text-align:center;color:#aab8ca;margin-bottom:28px}
+input,button{width:100%;padding:15px;margin:9px 0;border-radius:10px;font-size:16px}
+input{background:#101827;color:white;border:1px solid #43516a}
+button{background:#16a36a;color:white;border:0;font-weight:bold;cursor:pointer}
+button:disabled{opacity:.5}
+#message{color:#ffb4a9;text-align:center;min-height:24px}
+#dashboard{display:none}
+.info{background:#101827;padding:15px;border-radius:10px;margin:12px 0}
+</style>
+</head>
+<body>
+<div class="card">
+  <section id="login">
+    <h1>Şube Sevkiyat Takip</h1>
+    <p class="sub">Güvenli personel girişi</p>
+    <input id="username" placeholder="Kullanıcı adı" autocomplete="username">
+    <input id="password" type="password" placeholder="Şifre" autocomplete="current-password">
+    <button id="loginBtn" onclick="login()">Giriş Yap</button>
+    <p id="message"></p>
+  </section>
+
+  <section id="dashboard">
+    <h1>Hoş geldin</h1>
+    <div class="info">Kullanıcı: <b id="userName"></b></div>
+    <div class="info">Yetki: <b id="userRole"></b></div>
+    <div class="info">Şube: <b id="userBranch"></b></div>
+    <button onclick="logout()">Güvenli Çıkış</button>
+  </section>
+</div>
+
+<script>
+const SUPABASE_URL = "https://vjmsvgpubpdnuqudvvjy.supabase.co";
+const SUPABASE_KEY = "sb_publishable_pZ06Q-Ru7wglPusGqutTpQ_8GW2BcXC";
+
+const db = window.supabase.createClient(
+  SUPABASE_URL,
+  SUPABASE_KEY
+);
+
+async function login(){
+  const username = document.getElementById("username").value.trim().toLowerCase();
+  const password = document.getElementById("password").value;
+  const message = document.getElementById("message");
+  const btn = document.getElementById("loginBtn");
+
+  message.textContent = "";
+
+  if(!username || !password){
+    message.textContent = "Kullanıcı adı ve şifre gerekli.";
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = "Kontrol ediliyor...";
+
+  try{
+    const {data,error} = await db.auth.signInWithPassword({
+      email: username + "@sevkiyat.test",
+      password: password
+    });
+
+    if(error) throw error;
+
+    const {data:profile,error:profileError} = await db
+      .from("profiles")
+      .select("username,full_name,role,branch_id")
+      .eq("id",data.user.id)
+      .single();
+
+    if(profileError) throw profileError;
+
+    let branchName = "Şoför / Yönetim";
+
+    if(profile.branch_id !== null){
+      const {data:branch,error:branchError} = await db
+        .from("branches")
+        .select("name")
+        .eq("id",profile.branch_id)
+        .single();
+
+      if(branchError) throw branchError;
+      branchName = branch.name;
+    }
+
+    document.getElementById("userName").textContent =
+      profile.full_name || profile.username;
+    document.getElementById("userRole").textContent =
+      profile.role;
+    document.getElementById("userBranch").textContent =
+      branchName;
+
+    document.getElementById("login").style.display = "none";
+    document.getElementById("dashboard").style.display = "block";
+
+  }catch(error){
+    await db.auth.signOut();
+    message.textContent = "Giriş başarısız: " + error.message;
+  }finally{
+    btn.disabled = false;
+    btn.textContent = "Giriş Yap";
+  }
+}
+
+async function logout(){
+  await db.auth.signOut();
+  document.getElementById("dashboard").style.display = "none";
+  document.getElementById("login").style.display = "block";
+  document.getElementById("password").value = "";
+}
+</script>
+</body>
+</html>

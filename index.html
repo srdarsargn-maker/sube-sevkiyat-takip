@@ -6,119 +6,331 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Şube Sevkiyat Takip</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode"></script>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#101827;color:white;font-family:Arial,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
-.card{width:100%;max-width:420px;background:#1c293b;padding:28px;border-radius:18px}
-h1{text-align:center;font-size:25px}
-.sub{text-align:center;color:#aab8ca;margin-bottom:28px}
-input,button{width:100%;padding:15px;margin:9px 0;border-radius:10px;font-size:16px}
-input{background:#101827;color:white;border:1px solid #43516a}
-button{background:#16a36a;color:white;border:0;font-weight:bold;cursor:pointer}
+body{margin:0;background:#101827;color:white;font-family:Arial;padding:16px}
+.card{max-width:600px;margin:25px auto;background:#1c293b;padding:22px;border-radius:16px}
+h1,h2{text-align:center}
+.sub{text-align:center;color:#aab8ca}
+input,select,button{width:100%;padding:14px;margin:7px 0;border-radius:9px;font-size:16px}
+input,select{background:#101827;color:white;border:1px solid #43516a}
+button{background:#16a36a;color:white;border:0;font-weight:bold}
 button:disabled{opacity:.5}
-#message{color:#ffb4a9;text-align:center;min-height:24px}
-#dashboard{display:none}
-.info{background:#101827;padding:15px;border-radius:10px;margin:12px 0}
+.secondary{background:#40516b}
+.info,.shipment{background:#101827;padding:14px;border-radius:10px;margin:10px 0}
+.hidden{display:none!important}
+#message{color:#ffb4a9;text-align:center}
+#qrcode{background:white;padding:12px;width:max-content;margin:15px auto}
+#reader{width:100%;margin-top:12px}
+hr{border-color:#43516a;margin:20px 0}
+small{color:#aab8ca}
 </style>
 </head>
 <body>
 <div class="card">
-  <section id="login">
-    <h1>Şube Sevkiyat Takip</h1>
-    <p class="sub">Güvenli personel girişi</p>
-    <input id="username" placeholder="Kullanıcı adı" autocomplete="username">
-    <input id="password" type="password" placeholder="Şifre" autocomplete="current-password">
-    <button id="loginBtn" onclick="login()">Giriş Yap</button>
-    <p id="message"></p>
-  </section>
 
-  <section id="dashboard">
-    <h1>Hoş geldin</h1>
-    <div class="info">Kullanıcı: <b id="userName"></b></div>
-    <div class="info">Yetki: <b id="userRole"></b></div>
-    <div class="info">Şube: <b id="userBranch"></b></div>
-    <button onclick="logout()">Güvenli Çıkış</button>
-  </section>
+<section id="login">
+<h1>Şube Sevkiyat Takip</h1>
+<p class="sub">Güvenli personel girişi</p>
+<input id="username" placeholder="Kullanıcı adı">
+<input id="password" type="password" placeholder="Şifre">
+<button id="loginBtn" onclick="login()">Giriş Yap</button>
+<p id="message"></p>
+</section>
+
+<section id="dashboard" class="hidden">
+<h1>Şube Sevkiyat Takip</h1>
+<div class="info">Kullanıcı: <b id="userName"></b></div>
+<div class="info">Yetki: <b id="userRole"></b></div>
+<div class="info">Şube: <b id="userBranch"></b></div>
+
+<div id="createSection" class="hidden">
+<hr>
+<h2>Yeni Sevkiyat Oluştur</h2>
+<label>Gönderilecek şube</label>
+<select id="toBranch"></select>
+<label>Ürün adı</label>
+<input id="productName" placeholder="Örn: Ürün adı">
+<label>Adet</label>
+<input id="quantity" type="number" min="1" placeholder="Ürün miktarı">
+<button onclick="createShipment()">Sevkiyat Oluştur ve QR Üret</button>
+<div id="createdResult" class="hidden info">
+<h3>Sevkiyat oluşturuldu</h3>
+<p id="createdCode"></p>
+<div id="qrcode"></div>
+<small>Bu QR kodu şoföre gösterin.</small>
+</div>
+</div>
+
+<hr>
+<h2>QR Kod İşlemleri</h2>
+<p class="sub">Şoför veya teslim alan şube QR kodunu okutabilir.</p>
+<button onclick="startScanner()">Kamerayı Aç ve QR Oku</button>
+<div id="reader"></div>
+<input id="manualCode" placeholder="QR kodunu elle gir">
+<button class="secondary" onclick="confirmManual()">Kodu Onayla</button>
+<p id="scanMessage"></p>
+
+<hr>
+<h2>Sevkiyat Geçmişi</h2>
+<button class="secondary" onclick="loadShipments()">Listeyi Yenile</button>
+<div id="shipmentList"></div>
+
+<hr>
+<button class="secondary" onclick="logout()">Güvenli Çıkış</button>
+</section>
 </div>
 
 <script>
 const SUPABASE_URL = "https://vjmsvgpubpdnuqudvvjy.supabase.co";
 const SUPABASE_KEY = "sb_publishable_pZ06Q-Ru7wglPusGqutTpQ_8GW2BcXC";
+const db = window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 
-const db = window.supabase.createClient(
-  SUPABASE_URL,
-  SUPABASE_KEY
-);
+let currentProfile=null;
+let scanner=null;
+let busy=false;
+
+function msg(text){
+ document.getElementById("scanMessage").textContent=text;
+}
 
 async function login(){
-  const username = document.getElementById("username").value.trim().toLowerCase();
-  const password = document.getElementById("password").value;
-  const message = document.getElementById("message");
-  const btn = document.getElementById("loginBtn");
+ const username=document.getElementById("username").value.trim().toLowerCase();
+ const password=document.getElementById("password").value;
+ const message=document.getElementById("message");
+ const btn=document.getElementById("loginBtn");
+ message.textContent="";
 
-  message.textContent = "";
+ if(!username||!password){
+  message.textContent="Kullanıcı adı ve şifre gerekli.";
+  return;
+ }
 
-  if(!username || !password){
-    message.textContent = "Kullanıcı adı ve şifre gerekli.";
-    return;
+ btn.disabled=true;
+ btn.textContent="Kontrol ediliyor...";
+
+ try{
+  const {data,error}=await db.auth.signInWithPassword({
+   email:username+"@sevkiyat.test",
+   password
+  });
+  if(error) throw error;
+
+  const {data:profile,error:pe}=await db.from("profiles")
+   .select("username,full_name,role,branch_id")
+   .eq("id",data.user.id).single();
+  if(pe) throw pe;
+
+  currentProfile=profile;
+  let branchName="Şoför / Yönetim";
+
+  if(profile.branch_id!==null){
+   const {data:b,error:be}=await db.from("branches")
+    .select("name").eq("id",profile.branch_id).single();
+   if(be) throw be;
+   branchName=b.name;
   }
 
-  btn.disabled = true;
-  btn.textContent = "Kontrol ediliyor...";
+  document.getElementById("userName").textContent=profile.full_name||profile.username||username;
+  document.getElementById("userRole").textContent=profile.role;
+  document.getElementById("userBranch").textContent=branchName;
 
-  try{
-    const {data,error} = await db.auth.signInWithPassword({
-      email: username + "@sevkiyat.test",
-      password: password
-    });
+  document.getElementById("login").classList.add("hidden");
+  document.getElementById("dashboard").classList.remove("hidden");
 
-    if(error) throw error;
-
-    const {data:profile,error:profileError} = await db
-      .from("profiles")
-      .select("username,full_name,role,branch_id")
-      .eq("id",data.user.id)
-      .single();
-
-    if(profileError) throw profileError;
-
-    let branchName = "Şoför / Yönetim";
-
-    if(profile.branch_id !== null){
-      const {data:branch,error:branchError} = await db
-        .from("branches")
-        .select("name")
-        .eq("id",profile.branch_id)
-        .single();
-
-      if(branchError) throw branchError;
-      branchName = branch.name;
-    }
-
-    document.getElementById("userName").textContent =
-      profile.full_name || profile.username;
-    document.getElementById("userRole").textContent =
-      profile.role;
-    document.getElementById("userBranch").textContent =
-      branchName;
-
-    document.getElementById("login").style.display = "none";
-    document.getElementById("dashboard").style.display = "block";
-
-  }catch(error){
-    await db.auth.signOut();
-    message.textContent = "Giriş başarısız: " + error.message;
-  }finally{
-    btn.disabled = false;
-    btn.textContent = "Giriş Yap";
+  if(profile.role==="branch"){
+   document.getElementById("createSection").classList.remove("hidden");
+   await loadBranches();
   }
+
+  await loadShipments();
+
+ }catch(e){
+  await db.auth.signOut();
+  message.textContent="Giriş başarısız: "+e.message;
+ }finally{
+  btn.disabled=false;
+  btn.textContent="Giriş Yap";
+ }
+}
+
+async function loadBranches(){
+ const {data,error}=await db.from("branches").select("id,name").order("id");
+ if(error){msg(error.message);return;}
+ const select=document.getElementById("toBranch");
+ select.innerHTML="";
+ data.forEach(b=>{
+  if(b.id!==currentProfile.branch_id){
+   const option=document.createElement("option");
+   option.value=b.id;
+   option.textContent=b.name;
+   select.appendChild(option);
+  }
+ });
+}
+
+async function createShipment(){
+ const toBranch=Number(document.getElementById("toBranch").value);
+ const product=document.getElementById("productName").value.trim();
+ const quantity=Number(document.getElementById("quantity").value);
+
+ if(!toBranch||!product||!Number.isInteger(quantity)||quantity<1){
+  alert("Şube, ürün adı ve geçerli miktar gir.");
+  return;
+ }
+
+ const code="SVK-"+Date.now().toString(36).toUpperCase()+"-"+Math.random().toString(36).slice(2,7).toUpperCase();
+
+ try{
+  const {data:shipment,error}=await db.from("shipments").insert({
+   tracking_code:code,
+   from_branch_id:currentProfile.branch_id,
+   to_branch_id:toBranch,
+   created_by:(await db.auth.getUser()).data.user.id,
+   status:"created"
+  }).select().single();
+
+  if(error) throw error;
+
+  const {error:itemError}=await db.from("shipment_items").insert({
+   shipment_id:shipment.id,
+   product_name:product,
+   quantity:quantity
+  });
+
+  if(itemError) throw itemError;
+
+  document.getElementById("createdResult").classList.remove("hidden");
+  document.getElementById("createdCode").textContent="Takip kodu: "+code;
+  document.getElementById("qrcode").innerHTML="";
+  new QRCode(document.getElementById("qrcode"),{
+   text:code,width:220,height:220
+  });
+
+  document.getElementById("productName").value="";
+  document.getElementById("quantity").value="";
+  await loadShipments();
+  alert("Sevkiyat oluşturuldu.");
+
+ }catch(e){
+  alert("Sevkiyat oluşturulamadı: "+e.message);
+ }
+}
+
+async function confirmCode(code){
+ if(busy)return;
+ code=code.trim().toUpperCase();
+ if(!code){msg("QR kod bulunamadı.");return;}
+
+ busy=true;
+ msg("İşlem yapılıyor...");
+
+ try{
+  let result;
+
+  if(currentProfile.role==="driver"){
+   result=await db.rpc("driver_confirm_shipment",{p_code:code});
+  }else if(currentProfile.role==="branch"){
+   result=await db.rpc("branch_confirm_shipment",{p_code:code});
+  }else{
+   throw new Error("Bu kullanıcı QR teslim onayı yapamaz.");
+  }
+
+  if(result.error)throw result.error;
+
+  msg("Onay işlemi gönderildi. Sonucu kontrol edin.");
+  await loadShipments();
+
+ }catch(e){
+  msg("İşlem başarısız: "+e.message);
+ }finally{
+  busy=false;
+ }
+}
+
+async function confirmManual(){
+ await confirmCode(document.getElementById("manualCode").value);
+}
+
+async function startScanner(){
+ msg("");
+ const reader=document.getElementById("reader");
+ reader.innerHTML="";
+
+ try{
+  scanner=new Html5Qrcode("reader");
+  await scanner.start(
+   {facingMode:"environment"},
+   {fps:10,qrbox:{width:230,height:230}},
+   async decodedText=>{
+    await scanner.stop();
+    scanner=null;
+    await confirmCode(decodedText);
+   },
+   ()=>{}
+  );
+ }catch(e){
+  msg("Kamera açılamadı. Kamera izni ver veya kodu elle gir. "+e);
+ }
+}
+
+async function loadShipments(){
+ const list=document.getElementById("shipmentList");
+ list.textContent="Yükleniyor...";
+
+ const {data:shipments,error}=await db.from("shipments")
+  .select("*").order("created_at",{ascending:false}).limit(50);
+
+ if(error){
+  list.textContent="Liste alınamadı: "+error.message;
+  return;
+ }
+
+ list.innerHTML="";
+
+ if(!shipments||shipments.length===0){
+  list.textContent="Henüz sevkiyat bulunmuyor.";
+  return;
+ }
+
+ for(const s of shipments){
+  const {data:items}=await db.from("shipment_items")
+   .select("product_name,quantity").eq("shipment_id",s.id);
+
+  const box=document.createElement("div");
+  box.className="shipment";
+
+  const title=document.createElement("b");
+  title.textContent=s.tracking_code;
+  box.appendChild(title);
+
+  const details=document.createElement("p");
+  details.textContent="Durum: "+s.status;
+  box.appendChild(details);
+
+  (items||[]).forEach(item=>{
+   const p=document.createElement("p");
+   p.textContent=item.product_name+" - "+item.quantity+" adet";
+   box.appendChild(p);
+  });
+
+  list.appendChild(box);
+ }
 }
 
 async function logout(){
-  await db.auth.signOut();
-  document.getElementById("dashboard").style.display = "none";
-  document.getElementById("login").style.display = "block";
-  document.getElementById("password").value = "";
+ if(scanner){
+  try{await scanner.stop();}catch(e){}
+  scanner=null;
+ }
+ await db.auth.signOut();
+ currentProfile=null;
+ document.getElementById("dashboard").classList.add("hidden");
+ document.getElementById("login").classList.remove("hidden");
+ document.getElementById("password").value="";
+ document.getElementById("message").textContent="";
 }
 </script>
 </body>

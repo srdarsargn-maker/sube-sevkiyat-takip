@@ -30,6 +30,7 @@ small{color:#aab8ca}
 .event{border-left:3px solid #16a36a;padding:7px 10px;margin:8px 0;color:#d5e0ed}
 .status{font-weight:bold;color:#6ee7b7}
 .qrPanel{background:#25364c;padding:14px;border-radius:12px;margin-top:12px}
+.searchPanel{background:#25364c;padding:14px;border-radius:12px;margin:12px 0}
 </style>
 </head>
 <body>
@@ -97,6 +98,28 @@ small{color:#aab8ca}
 <div id="historySection">
 <hr>
 <h2>Sevkiyat Geçmişi</h2>
+
+<div class="searchPanel">
+<h3>Geçmiş Sevkiyat Ara</h3>
+<p class="sub">Son 1 yıl içerisindeki sevkiyatları tarih ve ürün adına göre arayabilirsiniz.</p>
+
+<label>Başlangıç tarihi</label>
+<input type="date" id="historyStart">
+
+<label>Bitiş tarihi</label>
+<input type="date" id="historyEnd">
+
+<label>Paket içeriği / Ürün adı</label>
+<input type="text" id="historyProduct" placeholder="Örn: Gömlek, pantolon, ayakkabı">
+
+<button id="historySearchBtn" onclick="searchHistory()">Geçmiş Sevkiyatları Ara</button>
+<button class="secondary" onclick="resetHistorySearch()">Filtreleri Temizle</button>
+
+<div id="historySearchResults"></div>
+</div>
+
+<hr>
+<h3>Son Sevkiyatlar</h3>
 <button class="secondary" onclick="loadShipments()">Listeyi Yenile</button>
 <div id="shipmentList"></div>
 </div>
@@ -193,9 +216,7 @@ async function openDashboard(user){
 
  profileMap={};
 
- el("userName").textContent=
-  profile.full_name||profile.username||"";
-
+ el("userName").textContent=profile.full_name||profile.username||"";
  el("userRole").textContent=roleTR(profile.role);
 
  el("userBranch").textContent=
@@ -206,7 +227,6 @@ async function openDashboard(user){
  el("login").classList.add("hidden");
  el("dashboard").classList.remove("hidden");
 
- /* Önce bütün panelleri gizle */
  el("createSection").classList.add("hidden");
  el("driverSection").classList.add("hidden");
  el("scanSection").classList.add("hidden");
@@ -428,7 +448,6 @@ async function confirmCode(code){
   }
 
   el("manualCode").value="";
-
   await loadShipments();
 
  }catch(e){
@@ -483,6 +502,228 @@ async function startScanner(){
 
   msg("Kamera açılamadı. Kamera izni verin veya kodu elle girin. "+e);
  }
+}
+
+/* Geçmiş arama tarihlerini hazırla */
+function setupHistoryDates(){
+
+ const today=new Date();
+ const oneYearAgo=new Date();
+
+ oneYearAgo.setFullYear(today.getFullYear()-1);
+
+ const formatDate=d=>{
+  const y=d.getFullYear();
+  const m=String(d.getMonth()+1).padStart(2,"0");
+  const day=String(d.getDate()).padStart(2,"0");
+  return `${y}-${m}-${day}`;
+ };
+
+ const minDate=formatDate(oneYearAgo);
+ const maxDate=formatDate(today);
+
+ el("historyStart").value=minDate;
+ el("historyEnd").value=maxDate;
+
+ el("historyStart").min=minDate;
+ el("historyStart").max=maxDate;
+ el("historyEnd").min=minDate;
+ el("historyEnd").max=maxDate;
+}
+
+/* Geçmiş sevkiyat arama */
+async function searchHistory(){
+
+ if(!currentProfile)return;
+
+ const start=el("historyStart").value;
+ const end=el("historyEnd").value;
+ const product=el("historyProduct").value.trim().toLocaleLowerCase("tr-TR");
+ const resultBox=el("historySearchResults");
+ const btn=el("historySearchBtn");
+
+ resultBox.innerHTML="";
+
+ if(!start||!end){
+  resultBox.textContent="Başlangıç ve bitiş tarihi seçmelisin.";
+  return;
+ }
+
+ if(start>end){
+  resultBox.textContent="Başlangıç tarihi bitiş tarihinden sonra olamaz.";
+  return;
+ }
+
+ const today=new Date();
+ const oneYearAgo=new Date();
+ oneYearAgo.setFullYear(today.getFullYear()-1);
+
+ const formatDate=d=>{
+  const y=d.getFullYear();
+  const m=String(d.getMonth()+1).padStart(2,"0");
+  const day=String(d.getDate()).padStart(2,"0");
+  return `${y}-${m}-${day}`;
+ };
+
+ if(start<formatDate(oneYearAgo)||end>formatDate(today)){
+  resultBox.textContent="Yalnızca geriye dönük son 1 yıllık kayıtlar aranabilir.";
+  return;
+ }
+
+ btn.disabled=true;
+ btn.textContent="Aranıyor...";
+ resultBox.textContent="Kayıtlar aranıyor...";
+
+ try{
+
+  const startDate=new Date(start+"T00:00:00");
+  const endDate=new Date(end+"T23:59:59.999");
+
+  let shipments=[];
+  let offset=0;
+  const pageSize=500;
+
+  while(true){
+
+   const {data,error}=await db.from("shipments")
+    .select("*")
+    .gte("created_at",startDate.toISOString())
+    .lte("created_at",endDate.toISOString())
+    .order("created_at",{ascending:false})
+    .range(offset,offset+pageSize-1);
+
+   if(error)throw error;
+
+   shipments.push(...(data||[]));
+
+   if(!data||data.length<pageSize)break;
+
+   offset+=pageSize;
+  }
+
+  const results=[];
+
+  for(const s of shipments){
+
+   const [itemResult,eventResult]=await Promise.all([
+
+    db.from("shipment_items")
+     .select("product_name,quantity")
+     .eq("shipment_id",s.id),
+
+    db.from("shipment_events")
+     .select("event_type,actor_id,created_at")
+     .eq("shipment_id",s.id)
+     .order("created_at",{ascending:true})
+
+   ]);
+
+   if(itemResult.error)throw itemResult.error;
+   if(eventResult.error)throw eventResult.error;
+
+   const items=itemResult.data||[];
+   const events=eventResult.data||[];
+
+   if(product&&!items.some(item=>
+    (item.product_name||"").toLocaleLowerCase("tr-TR").includes(product)
+   )){
+    continue;
+   }
+
+   results.push({
+    shipment:s,
+    items,
+    events
+   });
+  }
+
+  resultBox.innerHTML="";
+
+  const count=document.createElement("p");
+  count.className="status";
+  count.textContent="Bulunan sevkiyat sayısı: "+results.length;
+  resultBox.appendChild(count);
+
+  if(results.length===0){
+   const empty=document.createElement("p");
+   empty.textContent="Bu kriterlere uygun sevkiyat bulunamadı.";
+   resultBox.appendChild(empty);
+   return;
+  }
+
+  results.forEach(row=>{
+
+   const s=row.shipment;
+   const box=document.createElement("div");
+   box.className="shipment";
+
+   const title=document.createElement("b");
+   title.textContent=s.tracking_code;
+   box.appendChild(title);
+
+   const status=document.createElement("p");
+   status.className="status";
+   status.textContent="Durum: "+statusTR(s.status);
+   box.appendChild(status);
+
+   const route=document.createElement("p");
+   route.textContent=
+    "Gönderen: "+(branchMap[s.from_branch_id]||"Bilinmeyen şube")+
+    " → Alıcı: "+(branchMap[s.to_branch_id]||"Bilinmeyen şube");
+   box.appendChild(route);
+
+   const created=document.createElement("p");
+   created.textContent="Oluşturulma: "+dateTR(s.created_at);
+   box.appendChild(created);
+
+   row.items.forEach(item=>{
+    const p=document.createElement("p");
+    p.textContent="Paket içeriği: "+item.product_name+" — "+item.quantity+" adet";
+    box.appendChild(p);
+   });
+
+   row.events.forEach(ev=>{
+
+    const p=document.createElement("div");
+    p.className="event";
+
+    const eventName={
+     shipment_created:"Sevkiyat oluşturuldu",
+     driver_received:"Şoför teslim aldı",
+     branch_received:"Alıcı şube teslim aldı"
+    }[ev.event_type]||ev.event_type;
+
+    let detail=eventName+" — "+dateTR(ev.created_at);
+
+    if(currentProfile.role==="admin"){
+     detail+=" — "+(profileMap[ev.actor_id]||ev.actor_id||"Bilinmiyor");
+    }
+
+    p.textContent=detail;
+    box.appendChild(p);
+   });
+
+   resultBox.appendChild(box);
+  });
+
+ }catch(e){
+
+  resultBox.textContent="Arama başarısız: "+e.message;
+
+ }finally{
+
+  btn.disabled=false;
+  btn.textContent="Geçmiş Sevkiyatları Ara";
+
+ }
+}
+
+/* Filtreleri temizle */
+function resetHistorySearch(){
+
+ setupHistoryDates();
+ el("historyProduct").value="";
+ searchHistory();
 }
 
 async function loadShipments(){
@@ -611,7 +852,6 @@ async function loadShipments(){
     const actor=profileMap[ev.actor_id]||ev.actor_id||"Bilinmiyor";
 
     p.textContent=eventName+" — "+actor+" — "+dateTR(ev.created_at);
-
     box.appendChild(p);
 
    });
@@ -742,11 +982,14 @@ async function logout(){
  el("message").textContent="";
  el("scanMessage").textContent="";
  el("reader").innerHTML="";
+ el("historySearchResults").innerHTML="";
 
  closeDriverQr();
 }
 
-/* Sayfa ilk açıldığında oturumu geri yükle */
+/* Sayfa açılış işlemleri */
+setupHistoryDates();
+
 restoreSession().catch(async e=>{
 
  console.error("Oturum geri yüklenemedi:",e);

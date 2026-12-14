@@ -37,12 +37,14 @@ small{color:#aab8ca}
 .photoArea label{display:block;margin-top:12px;font-weight:bold}
 .photoPreview{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
 
-/* Küçük kare fotoğraflar */
+/* Küçük kare fotoğraflar: 40x40 */
 .photoPreview img,.shipmentPhoto{
- width:80px;
- height:80px;
+ width:40px;
+ height:40px;
+ min-width:40px;
+ min-height:40px;
  object-fit:cover;
- border-radius:9px;
+ border-radius:6px;
  border:1px solid #52647d;
  cursor:zoom-in;
  display:inline-block;
@@ -244,25 +246,21 @@ let profileMap={};
 let selectedPhotos={product:null,invoice:null};
 let previewUrls={product:null,invoice:null};
 
-/* Genel yardımcılar */
 function el(id){
  return document.getElementById(id);
 }
 
-/* Fotoğrafı tam ekran aç */
 function openPhotoViewer(src){
  if(!src)return;
  el("photoViewerImage").src=src;
  el("photoViewer").classList.add("active");
 }
 
-/* Fotoğraf ekranını kapat */
 function closePhotoViewer(){
  el("photoViewer").classList.remove("active");
  el("photoViewerImage").src="";
 }
 
-/* Android geri tuşu / Escape */
 document.addEventListener("keydown",function(e){
  if(e.key==="Escape"&&el("photoViewer").classList.contains("active")){
   closePhotoViewer();
@@ -300,9 +298,7 @@ function roleTR(role){
  return names[role]||role;
 }
 
-/* HEIC / HEIF fotoğrafı JPEG'e dönüştür */
 async function convertPhoto(file){
-
  if(!file)return null;
 
  const fileName=(file.name||"").toLowerCase();
@@ -331,9 +327,7 @@ async function convertPhoto(file){
  }
 }
 
-/* Fotoğrafı küçültme */
 async function compressPhoto(file,type){
-
  if(!file)return null;
 
  const convertedFile=await convertPhoto(file);
@@ -385,14 +379,11 @@ async function compressPhoto(file,type){
  }
 }
 
-/* Galeri ve kamera fotoğraflarını seçme / önizleme */
 function setupPhotoInput(inputId,previewId,type){
-
  const input=el(inputId);
  const preview=el(previewId);
 
  input.addEventListener("change",async()=>{
-
   const file=input.files&&input.files[0];
   if(!file)return;
 
@@ -402,7 +393,6 @@ function setupPhotoInput(inputId,previewId,type){
    const converted=await convertPhoto(file);
    selectedPhotos[type]=converted;
 
-   /* Önceki önizleme bağlantısını temizle */
    if(previewUrls[type]){
     URL.revokeObjectURL(previewUrls[type]);
    }
@@ -436,9 +426,7 @@ function setupPhotoInput(inputId,previewId,type){
  });
 }
 
-/* Önizleme fotoğraf bağlantılarını temizle */
 function clearPhotoPreviews(){
-
  closePhotoViewer();
 
  ["product","invoice"].forEach(type=>{
@@ -447,12 +435,9 @@ function clearPhotoPreviews(){
    previewUrls[type]=null;
   }
  });
-
 }
 
-/* Fotoğrafı Supabase'e yükle */
 async function uploadShipmentPhoto(shipmentId,file,type){
-
  if(!file)return;
 
  const blob=await compressPhoto(file,type);
@@ -484,9 +469,7 @@ async function uploadShipmentPhoto(shipmentId,file,type){
  }
 }
 
-/* Sevkiyat fotoğraflarını göster */
 async function showShipmentPhotos(shipmentId,container){
-
  const {data:photos,error}=await db.from("shipment_photos")
   .select("id,photo_type,storage_path,created_at")
   .eq("shipment_id",shipmentId)
@@ -509,7 +492,6 @@ async function showShipmentPhotos(shipmentId,container){
  area.appendChild(heading);
 
  for(const photo of photos){
-
   const {data,error:signedError}=await db.storage
    .from("shipment-photos")
    .createSignedUrl(photo.storage_path,3600);
@@ -541,9 +523,7 @@ async function showShipmentPhotos(shipmentId,container){
  container.appendChild(area);
 }
 
-/* Kullanıcı panelini aç */
 async function openDashboard(user){
-
  const {data:profile,error:pe}=await db.from("profiles")
   .select("id,username,full_name,role,branch_id")
   .eq("id",user.id)
@@ -602,16 +582,13 @@ async function openDashboard(user){
  await loadShipments();
 }
 
-/* Oturumu geri yükle */
 async function restoreSession(){
  const {data,error}=await db.auth.getSession();
  if(error)throw error;
  if(data.session)await openDashboard(data.session.user);
 }
 
-/* Giriş */
 async function login(){
-
  const username=el("username").value.trim().toLowerCase();
  const password=el("password").value;
  const message=el("message");
@@ -647,7 +624,6 @@ async function login(){
 }
 
 async function loadBranches(){
-
  const select=el("toBranch");
  select.innerHTML="";
 
@@ -661,9 +637,7 @@ async function loadBranches(){
  });
 }
 
-/* Yeni sevkiyat */
 async function createShipment(){
-
  const toBranch=Number(el("toBranch").value);
  const product=el("productName").value.trim();
  const quantity=Number(el("quantity").value);
@@ -682,7 +656,6 @@ async function createShipment(){
  const code="SVK-"+Date.now().toString(36).toUpperCase()+"-"+Math.random().toString(36).slice(2,7).toUpperCase();
 
  try{
-
   const {data:userData,error:userError}=await db.auth.getUser();
   if(userError)throw userError;
 
@@ -760,7 +733,6 @@ async function createShipment(){
 }
 
 async function confirmCode(code){
-
  if(busy)return;
  code=code.trim().toUpperCase();
 
@@ -773,7 +745,6 @@ async function confirmCode(code){
  msg("İşlem yapılıyor...");
 
  try{
-
   let result;
 
   if(currentProfile.role==="driver"){
@@ -805,7 +776,6 @@ async function confirmManual(){
 }
 
 async function startScanner(){
-
  if(!currentProfile||!["driver","branch"].includes(currentProfile.role)){
   msg("Bu kullanıcı QR okutamaz.");
   return;
@@ -836,9 +806,7 @@ async function startScanner(){
  }
 }
 
-/* Tarih alanları */
 function setupHistoryDates(){
-
  const today=new Date();
  const oneYearAgo=new Date();
  oneYearAgo.setFullYear(today.getFullYear()-1);
@@ -861,9 +829,7 @@ function setupHistoryDates(){
  el("historyEnd").max=maxDate;
 }
 
-/* Geçmiş arama */
 async function searchHistory(){
-
  if(!currentProfile)return;
 
  const start=el("historyStart").value;
@@ -905,7 +871,6 @@ async function searchHistory(){
  resultBox.textContent="Kayıtlar aranıyor...";
 
  try{
-
   const startDate=new Date(start+"T00:00:00");
   const endDate=new Date(end+"T23:59:59.999");
 
@@ -930,7 +895,6 @@ async function searchHistory(){
   const results=[];
 
   for(const s of shipments){
-
    const [itemResult,eventResult]=await Promise.all([
     db.from("shipment_items").select("product_name,quantity").eq("shipment_id",s.id),
     db.from("shipment_events").select("event_type,actor_id,created_at").eq("shipment_id",s.id).order("created_at",{ascending:true})
@@ -964,7 +928,6 @@ async function searchHistory(){
   }
 
   for(const row of results){
-
    const s=row.shipment;
    const box=document.createElement("div");
    box.className="shipment";
@@ -1027,9 +990,7 @@ function resetHistorySearch(){
  searchHistory();
 }
 
-/* Sevkiyat listeleri */
 async function loadShipments(){
-
  if(!currentProfile)return;
 
  const list=el("shipmentList");
@@ -1059,7 +1020,6 @@ async function loadShipments(){
  const driverShipments=[];
 
  for(const s of shipments){
-
   const [itemResult,eventResult]=await Promise.all([
    db.from("shipment_items").select("product_name,quantity").eq("shipment_id",s.id),
    db.from("shipment_events").select("event_type,actor_id,created_at").eq("shipment_id",s.id).order("created_at",{ascending:true})
@@ -1141,7 +1101,6 @@ async function loadShipments(){
 }
 
 async function renderDriverShipments(rows){
-
  const list=el("driverList");
  list.innerHTML="";
 
@@ -1151,7 +1110,6 @@ async function renderDriverShipments(rows){
  }
 
  for(const row of rows){
-
   const s=row.shipment;
   const box=document.createElement("div");
   box.className="shipment";
@@ -1193,7 +1151,6 @@ async function renderDriverShipments(rows){
 }
 
 function showDriverQr(code){
-
  el("driverQrPanel").classList.remove("hidden");
  el("driverQrCode").textContent="Takip kodu: "+code;
  el("driverQr").innerHTML="";
@@ -1208,9 +1165,7 @@ function closeDriverQr(){
  el("driverQr").innerHTML="";
 }
 
-/* Güvenli çıkış */
 async function logout(){
-
  if(scanner){
   try{await scanner.stop();}catch(e){}
   scanner=null;
@@ -1239,7 +1194,6 @@ async function logout(){
  closeDriverQr();
 }
 
-/* Sayfa açılışı */
 setupPhotoInput("productPhoto","productPreview","product");
 setupPhotoInput("productCamera","productPreview","product");
 setupPhotoInput("invoicePhoto","invoicePreview","invoice");

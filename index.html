@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="tr">
 <head>
@@ -8,6 +9,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://unpkg.com/html5-qrcode"></script>
 <script src="https://cdn.jsdelivr.net/npm/heic2any/dist/heic2any.min.js"></script>
+
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#101827;color:white;font-family:Arial;padding:12px}
@@ -34,15 +36,67 @@ small{color:#aab8ca}
 .photoArea{background:#25364c;padding:12px;border-radius:10px;margin:12px 0}
 .photoArea label{display:block;margin-top:12px;font-weight:bold}
 .photoPreview{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
-.photoPreview img,.shipmentPhoto{width:100%;max-width:220px;border-radius:9px;border:1px solid #52647d}
+
+/* Küçük kare fotoğraflar */
+.photoPreview img,.shipmentPhoto{
+ width:80px;
+ height:80px;
+ object-fit:cover;
+ border-radius:9px;
+ border:1px solid #52647d;
+ cursor:zoom-in;
+ display:inline-block;
+}
+
+/* Fotoğraf tam ekran görüntüleyici */
+#photoViewer{
+ position:fixed;
+ inset:0;
+ background:rgba(0,0,0,.94);
+ z-index:99999;
+ display:none;
+ align-items:center;
+ justify-content:center;
+ padding:15px;
+}
+
+#photoViewer.active{
+ display:flex;
+}
+
+#photoViewer img{
+ max-width:100%;
+ max-height:85vh;
+ width:auto;
+ height:auto;
+ object-fit:contain;
+ border-radius:8px;
+ cursor:default;
+}
+
+#photoViewerClose{
+ position:absolute;
+ top:18px;
+ right:18px;
+ width:45px;
+ height:45px;
+ border-radius:50%;
+ background:#26364b;
+ color:white;
+ font-size:25px;
+ z-index:2;
+ margin:0;
+ padding:5px;
+}
+
 .photoItem{margin:12px 0;padding:10px;background:#25364c;border-radius:9px}
 .photoItem p{margin:5px 0;color:#b9c8d9}
-.photoLink{display:inline-block;color:#8dd8ff;margin-top:8px}
 .photoButtons{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .photoButtons button{margin:5px 0}
 .photoHint{font-size:13px;color:#aab8ca;margin:4px 0 10px}
 </style>
 </head>
+
 <body>
 <div class="card">
 
@@ -96,6 +150,7 @@ small{color:#aab8ca}
 </div>
 
 <button id="createBtn" onclick="createShipment()">Sevkiyat Oluştur ve QR Üret</button>
+
 <div id="createdResult" class="hidden info">
 <h3>Sevkiyat oluşturuldu</h3>
 <p id="createdCode"></p>
@@ -110,6 +165,7 @@ small{color:#aab8ca}
 <p class="sub">Teslim aldığınız ve henüz alıcı şubeye ulaşmamış paketler burada görünür.</p>
 <button class="secondary" onclick="loadShipments()">Sevkiyatlarımı Yenile</button>
 <div id="driverList"></div>
+
 <div id="driverQrPanel" class="qrPanel hidden">
 <h3>Şubeye Teslim QR Kodu</h3>
 <p id="driverQrCode" style="text-align:center"></p>
@@ -146,6 +202,7 @@ small{color:#aab8ca}
 <button class="secondary" onclick="resetHistorySearch()">Filtreleri Temizle</button>
 <div id="historySearchResults"></div>
 </div>
+
 <hr>
 <h3>Son Sevkiyatlar</h3>
 <button class="secondary" onclick="loadShipments()">Listeyi Yenile</button>
@@ -155,6 +212,12 @@ small{color:#aab8ca}
 <hr>
 <button class="secondary" onclick="logout()">Güvenli Çıkış</button>
 </section>
+</div>
+
+<!-- Tam ekran fotoğraf penceresi -->
+<div id="photoViewer" onclick="closePhotoViewer()">
+ <button id="photoViewerClose" onclick="closePhotoViewer();event.stopPropagation()">✕</button>
+ <img id="photoViewerImage" src="" alt="Büyük fotoğraf" onclick="event.stopPropagation()">
 </div>
 
 <script>
@@ -179,10 +242,32 @@ let busy=false;
 let branchMap={};
 let profileMap={};
 let selectedPhotos={product:null,invoice:null};
+let previewUrls={product:null,invoice:null};
 
+/* Genel yardımcılar */
 function el(id){
  return document.getElementById(id);
 }
+
+/* Fotoğrafı tam ekran aç */
+function openPhotoViewer(src){
+ if(!src)return;
+ el("photoViewerImage").src=src;
+ el("photoViewer").classList.add("active");
+}
+
+/* Fotoğraf ekranını kapat */
+function closePhotoViewer(){
+ el("photoViewer").classList.remove("active");
+ el("photoViewerImage").src="";
+}
+
+/* Android geri tuşu / Escape */
+document.addEventListener("keydown",function(e){
+ if(e.key==="Escape"&&el("photoViewer").classList.contains("active")){
+  closePhotoViewer();
+ }
+});
 
 function msg(text){
  el("scanMessage").textContent=text;
@@ -317,14 +402,21 @@ function setupPhotoInput(inputId,previewId,type){
    const converted=await convertPhoto(file);
    selectedPhotos[type]=converted;
 
+   /* Önceki önizleme bağlantısını temizle */
+   if(previewUrls[type]){
+    URL.revokeObjectURL(previewUrls[type]);
+   }
+
    const url=URL.createObjectURL(converted);
+   previewUrls[type]=url;
+
    const img=document.createElement("img");
    img.src=url;
    img.className="shipmentPhoto";
    img.alt=type==="product"?"Ürün fotoğrafı önizlemesi":"Fatura fotoğrafı önizlemesi";
-   img.onload=()=>URL.revokeObjectURL(url);
+   img.onclick=()=>openPhotoViewer(url);
+
    img.onerror=()=>{
-    URL.revokeObjectURL(url);
     preview.textContent="Fotoğraf önizlemesi açılamadı.";
    };
 
@@ -332,7 +424,7 @@ function setupPhotoInput(inputId,previewId,type){
    preview.appendChild(img);
 
    const success=document.createElement("small");
-   success.textContent="Fotoğraf seçildi.";
+   success.textContent="Fotoğraf seçildi. Büyütmek için fotoğrafa dokun.";
    preview.appendChild(success);
 
   }catch(error){
@@ -342,6 +434,20 @@ function setupPhotoInput(inputId,previewId,type){
    input.value="";
   }
  });
+}
+
+/* Önizleme fotoğraf bağlantılarını temizle */
+function clearPhotoPreviews(){
+
+ closePhotoViewer();
+
+ ["product","invoice"].forEach(type=>{
+  if(previewUrls[type]){
+   URL.revokeObjectURL(previewUrls[type]);
+   previewUrls[type]=null;
+  }
+ });
+
 }
 
 /* Fotoğrafı Supabase'e yükle */
@@ -425,15 +531,8 @@ async function showShipmentPhotos(shipmentId,container){
    img.className="shipmentPhoto";
    img.alt=label.textContent;
    img.loading="lazy";
+   img.onclick=()=>openPhotoViewer(data.signedUrl);
    item.appendChild(img);
-
-   const link=document.createElement("a");
-   link.href=data.signedUrl;
-   link.target="_blank";
-   link.rel="noopener";
-   link.className="photoLink";
-   link.textContent="Fotoğrafı büyük aç";
-   item.appendChild(link);
   }
 
   area.appendChild(item);
@@ -637,6 +736,9 @@ async function createShipment(){
   el("productCamera").value="";
   el("invoicePhoto").value="";
   el("invoiceCamera").value="";
+
+  clearPhotoPreviews();
+
   selectedPhotos={product:null,invoice:null};
   el("productPreview").innerHTML="";
   el("invoicePreview").innerHTML="";
@@ -1114,6 +1216,9 @@ async function logout(){
   scanner=null;
  }
 
+ closePhotoViewer();
+ clearPhotoPreviews();
+
  await db.auth.signOut();
 
  currentProfile=null;
@@ -1128,6 +1233,8 @@ async function logout(){
  el("scanMessage").textContent="";
  el("reader").innerHTML="";
  el("historySearchResults").innerHTML="";
+ el("productPreview").innerHTML="";
+ el("invoicePreview").innerHTML="";
 
  closeDriverQr();
 }

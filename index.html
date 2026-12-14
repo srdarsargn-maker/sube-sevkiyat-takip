@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="tr">
 <head>
@@ -8,6 +7,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://unpkg.com/html5-qrcode"></script>
+<script src="https://cdn.jsdelivr.net/npm/heic2any/dist/heic2any.min.js"></script>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#101827;color:white;font-family:Arial;padding:12px}
@@ -38,6 +38,9 @@ small{color:#aab8ca}
 .photoItem{margin:12px 0;padding:10px;background:#25364c;border-radius:9px}
 .photoItem p{margin:5px 0;color:#b9c8d9}
 .photoLink{display:inline-block;color:#8dd8ff;margin-top:8px}
+.photoButtons{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.photoButtons button{margin:5px 0}
+.photoHint{font-size:13px;color:#aab8ca;margin:4px 0 10px}
 </style>
 </head>
 <body>
@@ -70,15 +73,26 @@ small{color:#aab8ca}
 
 <div class="photoArea">
 <h3>Sevkiyat Fotoğrafları</h3>
-<p class="sub">Fotoğraf eklemek zorunlu değildir. Seçilen fotoğraflar otomatik küçültülür.</p>
+<p class="sub">Fotoğraf eklemek zorunlu değildir. Fotoğraflar yüklenmeden önce otomatik küçültülür. Galeriden HEIC/HEIF fotoğraflar da desteklenir.</p>
 
 <label>Ürün fotoğrafı</label>
-<input id="productPhoto" type="file" accept="image/*">
+<div class="photoButtons">
+<button type="button" class="secondary" onclick="el('productPhoto').click()">Galeriden Seç</button>
+<button type="button" onclick="el('productCamera').click()">Fotoğraf Çek</button>
+</div>
+<input id="productPhoto" type="file" accept="image/*,.heic,.heif" class="hidden">
+<input id="productCamera" type="file" accept="image/*,.heic,.heif" capture="environment" class="hidden">
 <div id="productPreview" class="photoPreview"></div>
 
 <label>Fatura / fiş fotoğrafı</label>
-<input id="invoicePhoto" type="file" accept="image/*">
+<div class="photoButtons">
+<button type="button" class="secondary" onclick="el('invoicePhoto').click()">Galeriden Seç</button>
+<button type="button" onclick="el('invoiceCamera').click()">Fotoğraf Çek</button>
+</div>
+<input id="invoicePhoto" type="file" accept="image/*,.heic,.heif" class="hidden">
+<input id="invoiceCamera" type="file" accept="image/*,.heic,.heif" capture="environment" class="hidden">
 <div id="invoicePreview" class="photoPreview"></div>
+<p class="photoHint">Not: Telefon kamera seçeneği yerine seçim ekranı açarsa kamera uygulamasını oradan seçebilirsin.</p>
 </div>
 
 <button id="createBtn" onclick="createShipment()">Sevkiyat Oluştur ve QR Üret</button>
@@ -164,6 +178,7 @@ let scanner=null;
 let busy=false;
 let branchMap={};
 let profileMap={};
+let selectedPhotos={product:null,invoice:null};
 
 function el(id){
  return document.getElementById(id);
@@ -200,26 +215,58 @@ function roleTR(role){
  return names[role]||role;
 }
 
+/* HEIC / HEIF fotoğrafı JPEG'e dönüştür */
+async function convertPhoto(file){
+
+ if(!file)return null;
+
+ const fileName=(file.name||"").toLowerCase();
+ const mime=(file.type||"").toLowerCase();
+ const isHeic=
+  mime.includes("heic")||
+  mime.includes("heif")||
+  fileName.endsWith(".heic")||
+  fileName.endsWith(".heif");
+
+ if(!isHeic)return file;
+
+ if(typeof heic2any==="undefined"){
+  throw new Error("HEIC dönüştürücü yüklenemedi. İnternet bağlantınızı kontrol edip sayfayı yenileyin.");
+ }
+
+ try{
+  const converted=await heic2any({
+   blob:file,
+   toType:"image/jpeg",
+   quality:0.92
+  });
+  return Array.isArray(converted)?converted[0]:converted;
+ }catch(error){
+  throw new Error("HEIC fotoğraf JPEG'e dönüştürülemedi. Fotoğrafı galeriden tekrar seçmeyi deneyin.");
+ }
+}
+
 /* Fotoğrafı küçültme */
 async function compressPhoto(file,type){
 
  if(!file)return null;
 
- if(!file.type.startsWith("image/")){
-  throw new Error("Lütfen resim dosyası seçin.");
+ const convertedFile=await convertPhoto(file);
+
+ if(!convertedFile.type||!convertedFile.type.startsWith("image/")){
+  throw new Error("Seçilen dosya resim olarak okunamadı.");
  }
 
  const maxDimension=type==="invoice"?1800:1200;
  const quality=type==="invoice"?0.88:0.82;
 
  const image=new Image();
- const objectUrl=URL.createObjectURL(file);
+ const objectUrl=URL.createObjectURL(convertedFile);
 
  try{
-
   await new Promise((resolve,reject)=>{
    image.onload=resolve;
-   image.onerror=()=>reject(new Error("Fotoğraf açılamadı."));
+   image.onerror=()=>reject(new Error("Fotoğraf açılamadı. Başka bir fotoğraf deneyin."));
    image.src=objectUrl;
   });
 
@@ -248,31 +295,52 @@ async function compressPhoto(file,type){
   if(!blob)throw new Error("Fotoğraf sıkıştırılamadı.");
 
   return blob;
-
  }finally{
   URL.revokeObjectURL(objectUrl);
  }
 }
 
-/* Fotoğraf önizleme */
-function previewPhoto(inputId,previewId){
+/* Galeri ve kamera fotoğraflarını seçme / önizleme */
+function setupPhotoInput(inputId,previewId,type){
 
  const input=el(inputId);
  const preview=el(previewId);
 
- input.addEventListener("change",()=>{
+ input.addEventListener("change",async()=>{
 
-  preview.innerHTML="";
-  const file=input.files[0];
-
+  const file=input.files&&input.files[0];
   if(!file)return;
 
-  const url=URL.createObjectURL(file);
-  const img=document.createElement("img");
-  img.src=url;
-  img.className="shipmentPhoto";
-  img.onload=()=>URL.revokeObjectURL(url);
-  preview.appendChild(img);
+  preview.innerHTML="<small>Fotoğraf hazırlanıyor...</small>";
+
+  try{
+   const converted=await convertPhoto(file);
+   selectedPhotos[type]=converted;
+
+   const url=URL.createObjectURL(converted);
+   const img=document.createElement("img");
+   img.src=url;
+   img.className="shipmentPhoto";
+   img.alt=type==="product"?"Ürün fotoğrafı önizlemesi":"Fatura fotoğrafı önizlemesi";
+   img.onload=()=>URL.revokeObjectURL(url);
+   img.onerror=()=>{
+    URL.revokeObjectURL(url);
+    preview.textContent="Fotoğraf önizlemesi açılamadı.";
+   };
+
+   preview.innerHTML="";
+   preview.appendChild(img);
+
+   const success=document.createElement("small");
+   success.textContent="Fotoğraf seçildi.";
+   preview.appendChild(success);
+
+  }catch(error){
+   selectedPhotos[type]=null;
+   preview.textContent=error.message;
+   alert(error.message);
+   input.value="";
+  }
  });
 }
 
@@ -500,8 +568,8 @@ async function createShipment(){
  const toBranch=Number(el("toBranch").value);
  const product=el("productName").value.trim();
  const quantity=Number(el("quantity").value);
- const productFile=el("productPhoto").files[0];
- const invoiceFile=el("invoicePhoto").files[0];
+ const productFile=selectedPhotos.product;
+ const invoiceFile=selectedPhotos.invoice;
  const btn=el("createBtn");
 
  if(!toBranch||!product||!Number.isInteger(quantity)||quantity<1){
@@ -566,7 +634,10 @@ async function createShipment(){
   el("productName").value="";
   el("quantity").value="";
   el("productPhoto").value="";
+  el("productCamera").value="";
   el("invoicePhoto").value="";
+  el("invoiceCamera").value="";
+  selectedPhotos={product:null,invoice:null};
   el("productPreview").innerHTML="";
   el("invoicePreview").innerHTML="";
 
@@ -1048,6 +1119,7 @@ async function logout(){
  currentProfile=null;
  branchMap={};
  profileMap={};
+ selectedPhotos={product:null,invoice:null};
 
  el("dashboard").classList.add("hidden");
  el("login").classList.remove("hidden");
@@ -1061,8 +1133,10 @@ async function logout(){
 }
 
 /* Sayfa açılışı */
-previewPhoto("productPhoto","productPreview");
-previewPhoto("invoicePhoto","invoicePreview");
+setupPhotoInput("productPhoto","productPreview","product");
+setupPhotoInput("productCamera","productPreview","product");
+setupPhotoInput("invoicePhoto","invoicePreview","invoice");
+setupPhotoInput("invoiceCamera","invoicePreview","invoice");
 setupHistoryDates();
 
 restoreSession().catch(async e=>{

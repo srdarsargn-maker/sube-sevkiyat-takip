@@ -31,6 +31,13 @@ small{color:#aab8ca}
 .status{font-weight:bold;color:#6ee7b7}
 .qrPanel{background:#25364c;padding:14px;border-radius:12px;margin-top:12px}
 .searchPanel{background:#25364c;padding:14px;border-radius:12px;margin:12px 0}
+.photoArea{background:#25364c;padding:12px;border-radius:10px;margin:12px 0}
+.photoArea label{display:block;margin-top:12px;font-weight:bold}
+.photoPreview{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
+.photoPreview img,.shipmentPhoto{width:100%;max-width:220px;border-radius:9px;border:1px solid #52647d}
+.photoItem{margin:12px 0;padding:10px;background:#25364c;border-radius:9px}
+.photoItem p{margin:5px 0;color:#b9c8d9}
+.photoLink{display:inline-block;color:#8dd8ff;margin-top:8px}
 </style>
 </head>
 <body>
@@ -60,6 +67,20 @@ small{color:#aab8ca}
 <input id="productName" placeholder="Örn: Ürün adı">
 <label>Adet</label>
 <input id="quantity" type="number" min="1" placeholder="Ürün miktarı">
+
+<div class="photoArea">
+<h3>Sevkiyat Fotoğrafları</h3>
+<p class="sub">Fotoğraf eklemek zorunlu değildir. Seçilen fotoğraflar otomatik küçültülür.</p>
+
+<label>Ürün fotoğrafı</label>
+<input id="productPhoto" type="file" accept="image/*">
+<div id="productPreview" class="photoPreview"></div>
+
+<label>Fatura / fiş fotoğrafı</label>
+<input id="invoicePhoto" type="file" accept="image/*">
+<div id="invoicePreview" class="photoPreview"></div>
+</div>
+
 <button id="createBtn" onclick="createShipment()">Sevkiyat Oluştur ve QR Üret</button>
 <div id="createdResult" class="hidden info">
 <h3>Sevkiyat oluşturuldu</h3>
@@ -98,26 +119,19 @@ small{color:#aab8ca}
 <div id="historySection">
 <hr>
 <h2>Sevkiyat Geçmişi</h2>
-
 <div class="searchPanel">
 <h3>Geçmiş Sevkiyat Ara</h3>
 <p class="sub">Son 1 yıl içerisindeki sevkiyatları tarih ve ürün adına göre arayabilirsiniz.</p>
-
 <label>Başlangıç tarihi</label>
 <input type="date" id="historyStart">
-
 <label>Bitiş tarihi</label>
 <input type="date" id="historyEnd">
-
 <label>Paket içeriği / Ürün adı</label>
 <input type="text" id="historyProduct" placeholder="Örn: Gömlek, pantolon, ayakkabı">
-
 <button id="historySearchBtn" onclick="searchHistory()">Geçmiş Sevkiyatları Ara</button>
 <button class="secondary" onclick="resetHistorySearch()">Filtreleri Temizle</button>
-
 <div id="historySearchResults"></div>
 </div>
-
 <hr>
 <h3>Son Sevkiyatlar</h3>
 <button class="secondary" onclick="loadShipments()">Listeyi Yenile</button>
@@ -163,12 +177,8 @@ function dateTR(value){
  if(!value)return "Henüz gerçekleşmedi";
  return new Intl.DateTimeFormat("tr-TR",{
   timeZone:"Europe/Istanbul",
-  day:"2-digit",
-  month:"2-digit",
-  year:"numeric",
-  hour:"2-digit",
-  minute:"2-digit",
-  second:"2-digit"
+  day:"2-digit",month:"2-digit",year:"numeric",
+  hour:"2-digit",minute:"2-digit",second:"2-digit"
  }).format(new Date(value));
 }
 
@@ -188,6 +198,180 @@ function roleTR(role){
   branch:"Şube personeli"
  };
  return names[role]||role;
+}
+
+/* Fotoğrafı küçültme */
+async function compressPhoto(file,type){
+
+ if(!file)return null;
+
+ if(!file.type.startsWith("image/")){
+  throw new Error("Lütfen resim dosyası seçin.");
+ }
+
+ const maxDimension=type==="invoice"?1800:1200;
+ const quality=type==="invoice"?0.88:0.82;
+
+ const image=new Image();
+ const objectUrl=URL.createObjectURL(file);
+
+ try{
+
+  await new Promise((resolve,reject)=>{
+   image.onload=resolve;
+   image.onerror=()=>reject(new Error("Fotoğraf açılamadı."));
+   image.src=objectUrl;
+  });
+
+  let width=image.width;
+  let height=image.height;
+
+  if(width>maxDimension||height>maxDimension){
+   const ratio=Math.min(maxDimension/width,maxDimension/height);
+   width=Math.round(width*ratio);
+   height=Math.round(height*ratio);
+  }
+
+  const canvas=document.createElement("canvas");
+  canvas.width=width;
+  canvas.height=height;
+
+  const ctx=canvas.getContext("2d");
+  ctx.fillStyle="#ffffff";
+  ctx.fillRect(0,0,width,height);
+  ctx.drawImage(image,0,0,width,height);
+
+  const blob=await new Promise(resolve=>{
+   canvas.toBlob(resolve,"image/jpeg",quality);
+  });
+
+  if(!blob)throw new Error("Fotoğraf sıkıştırılamadı.");
+
+  return blob;
+
+ }finally{
+  URL.revokeObjectURL(objectUrl);
+ }
+}
+
+/* Fotoğraf önizleme */
+function previewPhoto(inputId,previewId){
+
+ const input=el(inputId);
+ const preview=el(previewId);
+
+ input.addEventListener("change",()=>{
+
+  preview.innerHTML="";
+  const file=input.files[0];
+
+  if(!file)return;
+
+  const url=URL.createObjectURL(file);
+  const img=document.createElement("img");
+  img.src=url;
+  img.className="shipmentPhoto";
+  img.onload=()=>URL.revokeObjectURL(url);
+  preview.appendChild(img);
+ });
+}
+
+/* Fotoğrafı Supabase'e yükle */
+async function uploadShipmentPhoto(shipmentId,file,type){
+
+ if(!file)return;
+
+ const blob=await compressPhoto(file,type);
+ const fileName=crypto.randomUUID()+".jpg";
+ const path=shipmentId+"/"+type+"/"+fileName;
+
+ const {error:uploadError}=await db.storage
+  .from("shipment-photos")
+  .upload(path,blob,{
+   contentType:"image/jpeg",
+   upsert:false
+  });
+
+ if(uploadError)throw uploadError;
+
+ const {data:userData,error:userError}=await db.auth.getUser();
+ if(userError)throw userError;
+
+ const {error:recordError}=await db.from("shipment_photos").insert({
+  shipment_id:shipmentId,
+  photo_type:type,
+  storage_path:path,
+  created_by:userData.user.id
+ });
+
+ if(recordError){
+  await db.storage.from("shipment-photos").remove([path]);
+  throw recordError;
+ }
+}
+
+/* Sevkiyat fotoğraflarını göster */
+async function showShipmentPhotos(shipmentId,container){
+
+ const {data:photos,error}=await db.from("shipment_photos")
+  .select("id,photo_type,storage_path,created_at")
+  .eq("shipment_id",shipmentId)
+  .order("created_at");
+
+ if(error){
+  const warning=document.createElement("p");
+  warning.textContent="Fotoğraflar alınamadı: "+error.message;
+  container.appendChild(warning);
+  return;
+ }
+
+ if(!photos||photos.length===0)return;
+
+ const area=document.createElement("div");
+ area.className="photoArea";
+
+ const heading=document.createElement("b");
+ heading.textContent="Sevkiyat Fotoğrafları";
+ area.appendChild(heading);
+
+ for(const photo of photos){
+
+  const {data,error:signedError}=await db.storage
+   .from("shipment-photos")
+   .createSignedUrl(photo.storage_path,3600);
+
+  const item=document.createElement("div");
+  item.className="photoItem";
+
+  const label=document.createElement("p");
+  label.textContent=photo.photo_type==="product"?"Ürün fotoğrafı":"Fatura / fiş fotoğrafı";
+  item.appendChild(label);
+
+  if(signedError||!data?.signedUrl){
+   const warning=document.createElement("p");
+   warning.textContent="Fotoğraf bağlantısı oluşturulamadı.";
+   item.appendChild(warning);
+  }else{
+   const img=document.createElement("img");
+   img.src=data.signedUrl;
+   img.className="shipmentPhoto";
+   img.alt=label.textContent;
+   img.loading="lazy";
+   item.appendChild(img);
+
+   const link=document.createElement("a");
+   link.href=data.signedUrl;
+   link.target="_blank";
+   link.rel="noopener";
+   link.className="photoLink";
+   link.textContent="Fotoğrafı büyük aç";
+   item.appendChild(link);
+  }
+
+  area.appendChild(item);
+ }
+
+ container.appendChild(area);
 }
 
 /* Kullanıcı panelini aç */
@@ -210,19 +394,14 @@ async function openDashboard(user){
  if(be)throw be;
 
  branchMap={};
- (branches||[]).forEach(b=>{
-  branchMap[b.id]=b.name;
- });
+ (branches||[]).forEach(b=>branchMap[b.id]=b.name);
 
  profileMap={};
 
  el("userName").textContent=profile.full_name||profile.username||"";
  el("userRole").textContent=roleTR(profile.role);
-
  el("userBranch").textContent=
-  profile.branch_id!==null
-   ?(branchMap[profile.branch_id]||"Şube")
-   :"Şoför / Yönetim";
+  profile.branch_id!==null?(branchMap[profile.branch_id]||"Şube"):"Şoför / Yönetim";
 
  el("login").classList.add("hidden");
  el("dashboard").classList.remove("hidden");
@@ -234,50 +413,36 @@ async function openDashboard(user){
  if(profile.role==="branch"){
   el("createSection").classList.remove("hidden");
   el("scanSection").classList.remove("hidden");
-
   el("scanTitle").textContent="Şubeye Gelen Sevkiyat";
-  el("scanDescription").textContent=
-   "Şoförün telefonundaki QR kodu okutun. Bu işlem teslim almayı onaylar.";
-
+  el("scanDescription").textContent="Şoförün telefonundaki QR kodu okutun. Bu işlem teslim almayı onaylar.";
   await loadBranches();
  }
 
  if(profile.role==="driver"){
   el("driverSection").classList.remove("hidden");
   el("scanSection").classList.remove("hidden");
-
   el("scanTitle").textContent="Şoförden QR Teslim Alma";
-  el("scanDescription").textContent=
-   "Şubeden paketi teslim alırken şubenin oluşturduğu QR kodu okutun.";
+  el("scanDescription").textContent="Şubeden paketi teslim alırken şubenin oluşturduğu QR kodu okutun.";
  }
 
  if(profile.role==="admin"){
   const {data:profiles,error}=await db.from("profiles")
    .select("id,full_name,username");
-
   if(error)throw error;
-
-  (profiles||[]).forEach(p=>{
-   profileMap[p.id]=p.full_name||p.username||p.id;
-  });
+  (profiles||[]).forEach(p=>profileMap[p.id]=p.full_name||p.username||p.id);
  }
 
  await loadShipments();
 }
 
-/* Sayfa açıldığında kayıtlı oturumu kontrol et */
+/* Oturumu geri yükle */
 async function restoreSession(){
-
  const {data,error}=await db.auth.getSession();
-
  if(error)throw error;
-
- if(data.session){
-  await openDashboard(data.session.user);
- }
+ if(data.session)await openDashboard(data.session.user);
 }
 
-/* Kullanıcı girişi */
+/* Giriş */
 async function login(){
 
  const username=el("username").value.trim().toLowerCase();
@@ -296,28 +461,19 @@ async function login(){
  btn.textContent="Kontrol ediliyor...";
 
  try{
-
   const {data,error}=await db.auth.signInWithPassword({
    email:username+"@sevkiyat.test",
    password
   });
-
   if(error)throw error;
-
   await openDashboard(data.user);
-
  }catch(e){
-
   await db.auth.signOut();
   currentProfile=null;
-
   el("dashboard").classList.add("hidden");
   el("login").classList.remove("hidden");
-
   message.textContent="Giriş başarısız: "+e.message;
-
  }finally{
-
   btn.disabled=false;
   btn.textContent="Giriş Yap";
  }
@@ -329,23 +485,23 @@ async function loadBranches(){
  select.innerHTML="";
 
  Object.keys(branchMap).forEach(id=>{
-
   if(Number(id)!==currentProfile.branch_id){
-
    const option=document.createElement("option");
    option.value=id;
    option.textContent=branchMap[id];
-
    select.appendChild(option);
   }
  });
 }
 
+/* Yeni sevkiyat */
 async function createShipment(){
 
  const toBranch=Number(el("toBranch").value);
  const product=el("productName").value.trim();
  const quantity=Number(el("quantity").value);
+ const productFile=el("productPhoto").files[0];
+ const invoiceFile=el("invoicePhoto").files[0];
  const btn=el("createBtn");
 
  if(!toBranch||!product||!Number.isInteger(quantity)||quantity<1){
@@ -354,7 +510,7 @@ async function createShipment(){
  }
 
  btn.disabled=true;
- btn.textContent="Oluşturuluyor...";
+ btn.textContent="Sevkiyat oluşturuluyor...";
 
  const code="SVK-"+Date.now().toString(36).toUpperCase()+"-"+Math.random().toString(36).slice(2,7).toUpperCase();
 
@@ -381,29 +537,50 @@ async function createShipment(){
 
   if(itemError)throw itemError;
 
+  let photoErrors=[];
+
+  if(productFile){
+   try{
+    await uploadShipmentPhoto(shipment.id,productFile,"product");
+   }catch(e){
+    photoErrors.push("Ürün fotoğrafı: "+e.message);
+   }
+  }
+
+  if(invoiceFile){
+   try{
+    await uploadShipmentPhoto(shipment.id,invoiceFile,"invoice");
+   }catch(e){
+    photoErrors.push("Fatura fotoğrafı: "+e.message);
+   }
+  }
+
   el("createdResult").classList.remove("hidden");
   el("createdCode").textContent="Takip kodu: "+code;
   el("qrcode").innerHTML="";
 
   new QRCode(el("qrcode"),{
-   text:code,
-   width:220,
-   height:220
+   text:code,width:220,height:220
   });
 
   el("productName").value="";
   el("quantity").value="";
+  el("productPhoto").value="";
+  el("invoicePhoto").value="";
+  el("productPreview").innerHTML="";
+  el("invoicePreview").innerHTML="";
 
   await loadShipments();
 
-  alert("Sevkiyat oluşturuldu.");
+  if(photoErrors.length){
+   alert("Sevkiyat oluşturuldu ancak bazı fotoğraflar yüklenemedi:\n"+photoErrors.join("\n")+"\nSevkiyat kaydı korunmuştur.");
+  }else{
+   alert("Sevkiyat oluşturuldu.");
+  }
 
  }catch(e){
-
   alert("Sevkiyat oluşturulamadı: "+e.message);
-
  }finally{
-
   btn.disabled=false;
   btn.textContent="Sevkiyat Oluştur ve QR Üret";
  }
@@ -412,7 +589,6 @@ async function createShipment(){
 async function confirmCode(code){
 
  if(busy)return;
-
  code=code.trim().toUpperCase();
 
  if(!code){
@@ -428,34 +604,25 @@ async function confirmCode(code){
   let result;
 
   if(currentProfile.role==="driver"){
-   result=await db.rpc("driver_confirm_shipment",{
-    p_code:code
-   });
+   result=await db.rpc("driver_confirm_shipment",{p_code:code});
   }else if(currentProfile.role==="branch"){
-   result=await db.rpc("branch_confirm_shipment",{
-    p_code:code
-   });
+   result=await db.rpc("branch_confirm_shipment",{p_code:code});
   }else{
    throw new Error("Bu kullanıcı QR teslim onayı yapamaz.");
   }
 
   if(result.error)throw result.error;
 
-  if(currentProfile.role==="driver"){
-   msg("Başarılı! Paket teslim alındı ve Sevkiyatlarım listesine eklendi.");
-  }else{
-   msg("Başarılı! Sevkiyat şubenize teslim edildi.");
-  }
+  msg(currentProfile.role==="driver"
+   ?"Başarılı! Paket teslim alındı ve Sevkiyatlarım listesine eklendi."
+   :"Başarılı! Sevkiyat şubenize teslim edildi.");
 
   el("manualCode").value="";
   await loadShipments();
 
  }catch(e){
-
   msg("İşlem başarısız: "+e.message);
-
  }finally{
-
   busy=false;
  }
 }
@@ -475,41 +642,32 @@ async function startScanner(){
  el("reader").innerHTML="";
 
  try{
-
   scanner=new Html5Qrcode("reader");
 
   await scanner.start(
    {facingMode:"environment"},
    {fps:10,qrbox:{width:230,height:230}},
-
    async decodedText=>{
-
     if(scanner){
      const active=scanner;
      scanner=null;
-     try{
-      await active.stop();
-     }catch(e){}
+     try{await active.stop();}catch(e){}
     }
-
     await confirmCode(decodedText);
    },
-
    ()=>{}
   );
 
  }catch(e){
-
   msg("Kamera açılamadı. Kamera izni verin veya kodu elle girin. "+e);
  }
 }
 
-/* Geçmiş arama tarihlerini hazırla */
+/* Tarih alanları */
 function setupHistoryDates(){
 
  const today=new Date();
  const oneYearAgo=new Date();
-
  oneYearAgo.setFullYear(today.getFullYear()-1);
 
  const formatDate=d=>{
@@ -524,14 +682,13 @@ function setupHistoryDates(){
 
  el("historyStart").value=minDate;
  el("historyEnd").value=maxDate;
-
  el("historyStart").min=minDate;
  el("historyStart").max=maxDate;
  el("historyEnd").min=minDate;
  el("historyEnd").max=maxDate;
 }
 
-/* Geçmiş sevkiyat arama */
+/* Geçmiş arama */
 async function searchHistory(){
 
  if(!currentProfile)return;
@@ -584,7 +741,6 @@ async function searchHistory(){
   const pageSize=500;
 
   while(true){
-
    const {data,error}=await db.from("shipments")
     .select("*")
     .gte("created_at",startDate.toISOString())
@@ -593,11 +749,8 @@ async function searchHistory(){
     .range(offset,offset+pageSize-1);
 
    if(error)throw error;
-
    shipments.push(...(data||[]));
-
    if(!data||data.length<pageSize)break;
-
    offset+=pageSize;
   }
 
@@ -606,16 +759,8 @@ async function searchHistory(){
   for(const s of shipments){
 
    const [itemResult,eventResult]=await Promise.all([
-
-    db.from("shipment_items")
-     .select("product_name,quantity")
-     .eq("shipment_id",s.id),
-
-    db.from("shipment_events")
-     .select("event_type,actor_id,created_at")
-     .eq("shipment_id",s.id)
-     .order("created_at",{ascending:true})
-
+    db.from("shipment_items").select("product_name,quantity").eq("shipment_id",s.id),
+    db.from("shipment_events").select("event_type,actor_id,created_at").eq("shipment_id",s.id).order("created_at",{ascending:true})
    ]);
 
    if(itemResult.error)throw itemResult.error;
@@ -626,15 +771,9 @@ async function searchHistory(){
 
    if(product&&!items.some(item=>
     (item.product_name||"").toLocaleLowerCase("tr-TR").includes(product)
-   )){
-    continue;
-   }
+   ))continue;
 
-   results.push({
-    shipment:s,
-    items,
-    events
-   });
+   results.push({shipment:s,items,events});
   }
 
   resultBox.innerHTML="";
@@ -651,7 +790,7 @@ async function searchHistory(){
    return;
   }
 
-  results.forEach(row=>{
+  for(const row of results){
 
    const s=row.shipment;
    const box=document.createElement("div");
@@ -667,9 +806,7 @@ async function searchHistory(){
    box.appendChild(status);
 
    const route=document.createElement("p");
-   route.textContent=
-    "Gönderen: "+(branchMap[s.from_branch_id]||"Bilinmeyen şube")+
-    " → Alıcı: "+(branchMap[s.to_branch_id]||"Bilinmeyen şube");
+   route.textContent="Gönderen: "+(branchMap[s.from_branch_id]||"Bilinmeyen şube")+" → Alıcı: "+(branchMap[s.to_branch_id]||"Bilinmeyen şube");
    box.appendChild(route);
 
    const created=document.createElement("p");
@@ -683,10 +820,8 @@ async function searchHistory(){
    });
 
    row.events.forEach(ev=>{
-
     const p=document.createElement("div");
     p.className="event";
-
     const eventName={
      shipment_created:"Sevkiyat oluşturuldu",
      driver_received:"Şoför teslim aldı",
@@ -694,38 +829,32 @@ async function searchHistory(){
     }[ev.event_type]||ev.event_type;
 
     let detail=eventName+" — "+dateTR(ev.created_at);
-
     if(currentProfile.role==="admin"){
      detail+=" — "+(profileMap[ev.actor_id]||ev.actor_id||"Bilinmiyor");
     }
-
     p.textContent=detail;
     box.appendChild(p);
    });
 
+   await showShipmentPhotos(s.id,box);
    resultBox.appendChild(box);
-  });
+  }
 
  }catch(e){
-
   resultBox.textContent="Arama başarısız: "+e.message;
-
  }finally{
-
   btn.disabled=false;
   btn.textContent="Geçmiş Sevkiyatları Ara";
-
  }
 }
 
-/* Filtreleri temizle */
 function resetHistorySearch(){
-
  setupHistoryDates();
  el("historyProduct").value="";
  searchHistory();
 }
 
+/* Sevkiyat listeleri */
 async function loadShipments(){
 
  if(!currentProfile)return;
@@ -733,9 +862,7 @@ async function loadShipments(){
  const list=el("shipmentList");
  list.textContent="Yükleniyor...";
 
- if(currentProfile.role==="driver"){
-  el("driverList").textContent="Yükleniyor...";
- }
+ if(currentProfile.role==="driver")el("driverList").textContent="Yükleniyor...";
 
  const {data:shipments,error}=await db.from("shipments")
   .select("*")
@@ -743,26 +870,16 @@ async function loadShipments(){
   .limit(100);
 
  if(error){
-
   list.textContent="Liste alınamadı: "+error.message;
-
-  if(currentProfile.role==="driver"){
-   el("driverList").textContent="Liste alınamadı: "+error.message;
-  }
-
+  if(currentProfile.role==="driver")el("driverList").textContent="Liste alınamadı: "+error.message;
   return;
  }
 
  list.innerHTML="";
 
  if(!shipments||shipments.length===0){
-
   list.textContent="Henüz görüntülenebilen sevkiyat bulunmuyor.";
-
-  if(currentProfile.role==="driver"){
-   el("driverList").textContent="Henüz teslim aldığınız paket yok.";
-  }
-
+  if(currentProfile.role==="driver")el("driverList").textContent="Henüz teslim aldığınız paket yok.";
   return;
  }
 
@@ -771,16 +888,8 @@ async function loadShipments(){
  for(const s of shipments){
 
   const [itemResult,eventResult]=await Promise.all([
-
-   db.from("shipment_items")
-    .select("product_name,quantity")
-    .eq("shipment_id",s.id),
-
-   db.from("shipment_events")
-    .select("event_type,actor_id,created_at")
-    .eq("shipment_id",s.id)
-    .order("created_at",{ascending:true})
-
+   db.from("shipment_items").select("product_name,quantity").eq("shipment_id",s.id),
+   db.from("shipment_events").select("event_type,actor_id,created_at").eq("shipment_id",s.id).order("created_at",{ascending:true})
   ]);
 
   const items=itemResult.data||[];
@@ -813,72 +922,52 @@ async function loadShipments(){
   box.appendChild(created);
 
   items.forEach(item=>{
-
    const p=document.createElement("p");
    p.textContent="Ürün: "+item.product_name+" — "+item.quantity+" adet";
    box.appendChild(p);
-
   });
 
   if(driverEvent){
-
    const p=document.createElement("p");
    p.textContent="Şoför teslim aldı: "+dateTR(driverEvent.created_at);
    box.appendChild(p);
-
   }
 
   if(branchEvent){
-
    const p=document.createElement("p");
    p.textContent="Şubeye teslim edildi: "+dateTR(branchEvent.created_at);
    box.appendChild(p);
-
   }
 
   if(currentProfile.role==="admin"){
-
    events.forEach(ev=>{
-
     const p=document.createElement("div");
     p.className="event";
-
-    let eventName={
+    const eventName={
      shipment_created:"Sevkiyatı oluşturdu",
      driver_received:"Şoför teslim aldı",
      branch_received:"Şube teslim aldı"
     }[ev.event_type]||ev.event_type;
-
     const actor=profileMap[ev.actor_id]||ev.actor_id||"Bilinmiyor";
-
     p.textContent=eventName+" — "+actor+" — "+dateTR(ev.created_at);
     box.appendChild(p);
-
    });
   }
 
+  await showShipmentPhotos(s.id,box);
   list.appendChild(box);
 
   if(currentProfile.role==="driver"&&driverEvent){
-
    driverShipments.push({
-    shipment:s,
-    items,
-    driverEvent,
-    branchEvent,
-    fromName,
-    toName
+    shipment:s,items,driverEvent,branchEvent,fromName,toName
    });
-
   }
  }
 
- if(currentProfile.role==="driver"){
-  renderDriverShipments(driverShipments);
- }
+ if(currentProfile.role==="driver")renderDriverShipments(driverShipments);
 }
 
-function renderDriverShipments(rows){
+async function renderDriverShipments(rows){
 
  const list=el("driverList");
  list.innerHTML="";
@@ -888,7 +977,7 @@ function renderDriverShipments(rows){
   return;
  }
 
- rows.forEach(row=>{
+ for(const row of rows){
 
   const s=row.shipment;
   const box=document.createElement("div");
@@ -907,32 +996,27 @@ function renderDriverShipments(rows){
   box.appendChild(date);
 
   row.items.forEach(item=>{
-
    const p=document.createElement("p");
    p.textContent=item.product_name+" — "+item.quantity+" adet";
    box.appendChild(p);
-
   });
 
-  if(s.status==="driver_received"){
+  await showShipmentPhotos(s.id,box);
 
+  if(s.status==="driver_received"){
    const btn=document.createElement("button");
    btn.textContent="Alıcı Şubeye Teslim Et - QR Göster";
    btn.onclick=()=>showDriverQr(s.tracking_code);
    box.appendChild(btn);
-
   }else{
-
    const done=document.createElement("p");
    done.className="status";
    done.textContent="Bu paket alıcı şubeye teslim edilmiş.";
    box.appendChild(done);
-
   }
 
   list.appendChild(box);
-
- });
+ }
 }
 
 function showDriverQr(code){
@@ -941,20 +1025,12 @@ function showDriverQr(code){
  el("driverQrCode").textContent="Takip kodu: "+code;
  el("driverQr").innerHTML="";
 
- new QRCode(el("driverQr"),{
-  text:code,
-  width:250,
-  height:250
- });
+ new QRCode(el("driverQr"),{text:code,width:250,height:250});
 
- el("driverQrPanel").scrollIntoView({
-  behavior:"smooth",
-  block:"center"
- });
+ el("driverQrPanel").scrollIntoView({behavior:"smooth",block:"center"});
 }
 
 function closeDriverQr(){
-
  el("driverQrPanel").classList.add("hidden");
  el("driverQr").innerHTML="";
 }
@@ -963,9 +1039,7 @@ function closeDriverQr(){
 async function logout(){
 
  if(scanner){
-  try{
-   await scanner.stop();
-  }catch(e){}
+  try{await scanner.stop();}catch(e){}
   scanner=null;
  }
 
@@ -977,7 +1051,6 @@ async function logout(){
 
  el("dashboard").classList.add("hidden");
  el("login").classList.remove("hidden");
-
  el("password").value="";
  el("message").textContent="";
  el("scanMessage").textContent="";
@@ -987,23 +1060,18 @@ async function logout(){
  closeDriverQr();
 }
 
-/* Sayfa açılış işlemleri */
+/* Sayfa açılışı */
+previewPhoto("productPhoto","productPreview");
+previewPhoto("invoicePhoto","invoicePreview");
 setupHistoryDates();
 
 restoreSession().catch(async e=>{
-
  console.error("Oturum geri yüklenemedi:",e);
-
  await db.auth.signOut();
-
  currentProfile=null;
-
  el("dashboard").classList.add("hidden");
  el("login").classList.remove("hidden");
-
- el("message").textContent=
-  "Oturum açılamadı. Lütfen tekrar giriş yapın.";
-
+ el("message").textContent="Oturum açılamadı. Lütfen tekrar giriş yapın.";
 });
 </script>
 </body>
